@@ -16,6 +16,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
 import androidx.media3.common.Effect
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.SpeedChangingAudioProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.MediaItem
@@ -62,11 +65,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun load(): Project = try {
         val o = JSONObject(prefs.getString("project", "{}") ?: "{}")
         val a = o.optJSONArray("clips") ?: JSONArray()
-        Project((0 until a.length()).map { i -> a.getJSONObject(i).let { Clip(it.getString("uri"), it.getString("name"), it.getLong("duration"), it.getLong("start"), it.getLong("end"), ClipSpeeds.fromStored(it.optDouble("speed", 1.0))) } }, o.optInt("rotation", 0), o.optDouble("brightness", 0.0).toFloat().coerceIn(-1f, 1f), o.optString("caption", ""), o.optBoolean("flipHorizontal", false), o.optBoolean("flipVertical", false), o.optString("aspect", "original").takeIf { it in listOf("original", "16:9", "9:16", "1:1") } ?: "original")
+        Project((0 until a.length()).map { i -> a.getJSONObject(i).let { Clip(it.getString("uri"), it.getString("name"), it.getLong("duration"), it.getLong("start"), it.getLong("end"), ClipSpeeds.fromStored(it.optDouble("speed", 1.0)), ClipVolume.fromStored(it.optDouble("volume", 1.0)), it.optBoolean("muted", false)) } }, o.optInt("rotation", 0), o.optDouble("brightness", 0.0).toFloat().coerceIn(-1f, 1f), o.optString("caption", ""), o.optBoolean("flipHorizontal", false), o.optBoolean("flipVertical", false), o.optString("aspect", "original").takeIf { it in listOf("original", "16:9", "9:16", "1:1") } ?: "original")
     } catch (_: Exception) { Project() }
     private fun save() {
         val a = JSONArray()
-        project.clips.forEach { a.put(JSONObject().put("uri", it.uri).put("name", it.name).put("duration", it.duration).put("start", it.start).put("end", it.end).put("speed", it.speed.toDouble())) }
+        project.clips.forEach { a.put(JSONObject().put("uri", it.uri).put("name", it.name).put("duration", it.duration).put("start", it.start).put("end", it.end).put("speed", it.speed.toDouble()).put("volume", it.volume.toDouble()).put("muted", it.muted)) }
         prefs.edit().putString("project", JSONObject().put("clips", a).put("rotation", project.rotation).put("brightness", project.brightness.toDouble()).put("caption", project.caption).put("flipHorizontal", project.flipHorizontal).put("flipVertical", project.flipVertical).put("aspect", project.aspect).toString()).apply()
     }
     private fun change(p: Project) {
@@ -114,10 +117,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun delete() { if (project.clips.isNotEmpty()) change(project.copy(clips = project.clips.toMutableList().also { it.removeAt(selected) })) }
     fun duplicate() { val c = project.clips.getOrNull(selected) ?: return; change(project.copy(clips = project.clips.toMutableList().also { it.add(selected + 1, c) })); selected++ }
     fun move(delta: Int) { val to = selected + delta; if (to !in project.clips.indices) return; val items = project.clips.toMutableList(); val c = items.removeAt(selected); items.add(to, c); change(project.copy(clips = items)); selected = to }
-    fun speed(value: Float) {
+    fun clipSettings(speed: Float, volume: Float, muted: Boolean) {
         val clip = project.clips.getOrNull(selected) ?: return
-        if (!ClipSpeeds.isSupported(value)) return
-        change(project.copy(clips = project.clips.toMutableList().also { it[selected] = clip.copy(speed = value) }))
+        if (!ClipSpeeds.isSupported(speed) || !ClipVolume.isValid(volume)) return
+        change(project.copy(clips = project.clips.toMutableList().also { it[selected] = clip.copy(speed = speed, volume = volume, muted = muted) }))
     }
     fun rotate() = change(project.copy(rotation = (project.rotation + 90) % 360))
     fun flipHorizontal() = change(project.copy(flipHorizontal = !project.flipHorizontal))
@@ -159,7 +162,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     override fun getSpeed(timeUs: Long): Float = c.speed
                     override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
                 }
-                val audioEffects = if (c.speed == 1f) emptyList() else listOf(SpeedChangingAudioProcessor(provider))
+                val audioEffects = mutableListOf<AudioProcessor>()
+                if (c.speed != 1f) audioEffects.add(SpeedChangingAudioProcessor(provider))
+                if (c.effectiveVolume != 1f) {
+                    // Keep the audio track present (including mute) so other clips stay in sync.
+                    // Media3's channel mixer handles 16-bit PCM and reports unsupported formats.
+                    val mixer = ChannelMixingAudioProcessor()
+                    for (channels in 1..8) {
+                        mixer.putChannelMixingMatrix(ChannelMixingMatrix.create(channels, channels).scaleBy(c.effectiveVolume))
+                    }
+                    audioEffects.add(mixer)
+                }
                 val clipEffects = if (c.speed == 1f) videoEffects.toList() else listOf(SpeedChangeEffect(provider)) + videoEffects
                 EditedMediaItem.Builder(media).setEffects(Effects(audioEffects, clipEffects)).build()
             }

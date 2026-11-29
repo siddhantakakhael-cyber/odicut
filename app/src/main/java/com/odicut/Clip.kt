@@ -8,13 +8,21 @@ data class Clip(
     val start: Long = 0,
     val end: Long = duration,
     val speed: Float = 1f,
+    val volume: Float = 1f,
+    val muted: Boolean = false,
 ) {
     // Approximate timeline duration; audio encoder padding may affect the final file.
     val playbackDurationMs: Long get() = ((end - start) / speed.toDouble()).toLong()
+    val effectiveVolume: Float get() = if (muted) 0f else volume
 }
 
 object ClipSpeeds {
     val presets = listOf(0.5f, 1f, 1.5f, 2f)
     fun isSupported(speed: Float): Boolean = speed in presets
     fun fromStored(speed: Double): Float = speed.toFloat().takeIf(::isSupported) ?: 1f
+}
+
+object ClipVolume {
+    fun isValid(volume: Float): Boolean = volume.isFinite() && volume in 0f..1f
+    fun fromStored(volume: Double): Float = volume.toFloat().takeIf(::isValid) ?: 1f
 }

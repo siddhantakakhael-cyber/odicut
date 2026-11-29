@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class EditorDialog { NONE, NEW, TRIM, SPEED, LOOK, CANVAS, TEXT }
+private enum class EditorDialog { NONE, NEW, TRIM, CLIP, LOOK, CANVAS, TEXT }
 
 @UnstableApi
 @Composable
@@ -68,13 +68,14 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             player.setMediaItem(media); player.prepare()
         }
     }
+    LaunchedEffect(clip?.volume, clip?.muted) { player.volume = clip?.effectiveVolume ?: 1f }
     LaunchedEffect(clip?.speed) { val speed = clip?.speed ?: 1f; player.playbackParameters = PlaybackParameters(speed, speed) }
     LaunchedEffect(player) { while (true) { position = player.currentPosition.coerceAtLeast(0); playing = player.isPlaying; delay(150) } }
 
     when (dialog) {
         EditorDialog.NEW -> AlertDialog(onDismissRequest = { dialog = EditorDialog.NONE }, title = { Text("Start a new project?") }, text = { Text("The timeline will be cleared. Original files are never deleted.") }, confirmButton = { TextButton(onClick = { vm.clear(); dialog = EditorDialog.NONE }) { Text("Clear timeline") } }, dismissButton = { TextButton(onClick = { dialog = EditorDialog.NONE }) { Text("Cancel") } })
         EditorDialog.TRIM -> if (clip != null) TrimDialog(clip, { dialog = EditorDialog.NONE }) { a, b -> vm.trim(a, b) }
-        EditorDialog.SPEED -> if (clip != null) SpeedDialog(clip.speed, { dialog = EditorDialog.NONE }, vm::speed)
+        EditorDialog.CLIP -> if (clip != null) ClipSettingsDialog(clip, { dialog = EditorDialog.NONE }, vm::clipSettings)
         EditorDialog.LOOK -> LookDialog(project, { dialog = EditorDialog.NONE }, vm::rotate, vm::flipHorizontal, vm::flipVertical, vm::brightness)
         EditorDialog.CANVAS -> CanvasDialog(project.aspect, { dialog = EditorDialog.NONE }, vm::aspect)
         EditorDialog.TEXT -> CaptionDialog(project.caption, { dialog = EditorDialog.NONE }, vm::caption)
@@ -111,7 +112,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     Column(Modifier.weight(1f)) {
                         Text(if (clip == null) "No clips" else "CLIP ${vm.selected + 1} / ${project.clips.size}", color = accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         Text(clip?.name ?: "Add a video to start", maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
-                        if (clip != null) Text("${formatTime(clip.playbackDurationMs)} approx · ${clip.speed}x · source preview", color = Color.LightGray, fontSize = 10.sp)
+                        if (clip != null) Text("${formatTime(clip.playbackDurationMs)} · ${clip.speed}x · ${if (clip.muted) "muted" else "${(clip.volume * 100).toInt()}% audio"}", color = Color.LightGray, fontSize = 10.sp)
                     }
                     IconButton(onClick = { vm.select(vm.selected + 1) }, enabled = !vm.exporting && clip != null && vm.selected < project.clips.lastIndex) { Icon(Icons.Default.ChevronRight, "Next clip") }
                 }
@@ -130,7 +131,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                 Tool("Redo", Icons.Default.Redo, !vm.exporting && vm.canRedo) { vm.redo() }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                Tool("Speed", Icons.Default.Speed, canEdit) { dialog = EditorDialog.SPEED }
+                Tool("Clip", Icons.Default.Speed, canEdit) { dialog = EditorDialog.CLIP }
                 Tool("Look", Icons.Default.Tune, canEdit) { dialog = EditorDialog.LOOK }
                 Tool("Canvas", Icons.Default.AspectRatio, canEdit) { dialog = EditorDialog.CANVAS }
                 Tool("Text", Icons.Default.Title, canEdit) { dialog = EditorDialog.TEXT }
@@ -158,15 +159,28 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     }, confirmButton = { TextButton(onClick = { if (a != null && b != null) { apply((a * 1000).toLong(), (b * 1000).toLong()); dismiss() } }, enabled = a != null && b != null && a.isFinite() && b.isFinite()) { Text("Apply") } }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
 }
 
-@Composable private fun SpeedDialog(current: Float, dismiss: () -> Unit, select: (Float) -> Unit) {
-    AlertDialog(onDismissRequest = dismiss, title = { Text("Clip speed") }, text = {
+@Composable private fun ClipSettingsDialog(clip: Clip, dismiss: () -> Unit, apply: (Float, Float, Boolean) -> Unit) {
+    var speed by remember(clip) { mutableFloatStateOf(clip.speed) }
+    var volume by remember(clip) { mutableFloatStateOf(clip.volume) }
+    var muted by remember(clip) { mutableStateOf(clip.muted) }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Clip speed & audio") }, text = {
         Column {
-            Text("Changes selected clip video and audio speed. Audio pitch also changes. Preview and seek show source time.", fontSize = 12.sp)
-            ClipSpeeds.presets.forEach { speed ->
-                TextButton(onClick = { select(speed); dismiss() }) { Text("${if (current == speed) "✓  " else "    "}${speed}x") }
+            Text("Speed (audio pitch changes with speed)", fontSize = 12.sp)
+            listOf(ClipSpeeds.presets.take(2), ClipSpeeds.presets.drop(2)).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { option ->
+                        FilterChip(selected = speed == option, onClick = { speed = option }, label = { Text("${option}x") })
+                    }
+                }
+            }
+            Text("Volume: ${(volume * 100).toInt()}%", fontSize = 13.sp)
+            Slider(value = volume, onValueChange = { volume = it }, valueRange = 0f..1f, enabled = !muted)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Mute this clip", Modifier.weight(1f), fontSize = 13.sp)
+                Switch(checked = muted, onCheckedChange = { muted = it })
             }
         }
-    }, confirmButton = { TextButton(onClick = dismiss) { Text("Close") } })
+    }, confirmButton = { TextButton(onClick = { apply(speed, volume, muted); dismiss() }) { Text("Apply") } }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
 }
 
 @Composable private fun LookDialog(project: Project, dismiss: () -> Unit, rotate: () -> Unit, flipH: () -> Unit, flipV: () -> Unit, brightness: (Float) -> Unit) {
