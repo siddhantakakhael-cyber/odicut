@@ -105,8 +105,8 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     Tool("Delete", Icons.Default.DeleteOutline, !vm.exporting) { vm.delete() }
                     Tool("Left", Icons.Default.ArrowBack, !vm.exporting && vm.selected > 0) { vm.move(-1) }
                     Tool("Right", Icons.Default.ArrowForward, !vm.exporting && vm.selected < project.clips.lastIndex) { vm.move(1) }
-                    Tool("Undo", Icons.Default.Undo, !vm.exporting) { vm.undo() }
-                    Tool("Redo", Icons.Default.Redo, !vm.exporting) { vm.redo() }
+                    Tool("Undo", Icons.Default.Undo, !vm.exporting && vm.canUndo) { vm.undo() }
+                    Tool("Redo", Icons.Default.Redo, !vm.exporting && vm.canRedo) { vm.redo() }
                 }
                 if (clip != null) TrimPanel(clip, position, !vm.exporting) { a, b -> vm.trim(a, b) }
                 Surface(color = panel, shape = RoundedCornerShape(16.dp)) {
@@ -120,7 +120,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     }
                 }
             }
-            if (vm.exporting) Surface(color = panel, shape = RoundedCornerShape(16.dp)) { Column(Modifier.fillMaxWidth().padding(16.dp)) { Text(if (vm.progress >= 0) "Rendering ${vm.progress}%" else "Rendering or saving…", fontWeight = FontWeight.Bold); Spacer(Modifier.height(8.dp)); if (vm.progress >= 0) LinearProgressIndicator(progress = { vm.progress / 100f }, modifier = Modifier.fillMaxWidth()) else LinearProgressIndicator(modifier = Modifier.fillMaxWidth()); TextButton(onClick = { vm.cancelExport() }) { Text("Cancel render") } } }
+            if (vm.exporting) Surface(color = panel, shape = RoundedCornerShape(16.dp)) { Column(Modifier.fillMaxWidth().padding(16.dp)) { Text(if (vm.progress >= 0) "Rendering ${vm.progress}%" else "Rendering or saving…", fontWeight = FontWeight.Bold); Spacer(Modifier.height(8.dp)); if (vm.progress >= 0) LinearProgressIndicator(progress = { vm.progress / 100f }, modifier = Modifier.fillMaxWidth()) else LinearProgressIndicator(modifier = Modifier.fillMaxWidth()); if (!vm.saving) TextButton(onClick = { vm.cancelExport() }) { Text("Cancel render") } } }
             if (vm.message.isNotBlank()) Surface(color = Color(0xFF343043), shape = RoundedCornerShape(12.dp)) { Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) { Text(vm.message, Modifier.weight(1f), fontSize = 12.sp); TextButton(onClick = { vm.notify("") }) { Text("Dismiss") } } }
             Spacer(Modifier.height(28.dp))
         }

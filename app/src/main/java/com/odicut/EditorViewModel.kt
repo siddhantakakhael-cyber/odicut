@@ -50,6 +50,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var message by mutableStateOf(""); private set
     var exporting by mutableStateOf(false); private set
     var progress by mutableStateOf(-1); private set
+    var saving by mutableStateOf(false); private set
+    val canUndo get() = undo.isNotEmpty()
+    val canRedo get() = redo.isNotEmpty()
     private var transformer: Transformer? = null
     private val undo = ArrayDeque<Project>()
     private val redo = ArrayDeque<Project>()
@@ -112,7 +115,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun brightness(value: Float) = change(project.copy(brightness = value.coerceIn(-1f, 1f)))
     fun caption(value: String) = change(project.copy(caption = value.take(500)))
     fun clear() { change(Project()); selected = 0 }
-    fun cancelExport() { transformer?.cancel(); transformer = null; exporting = false; progress = -1; File(getApplication<Application>().cacheDir, "odicut-export.mp4").delete(); message = "Export cancelled." }
+    fun cancelExport() { if (saving || transformer == null) return; transformer?.cancel(); transformer = null; exporting = false; progress = -1; File(getApplication<Application>().cacheDir, "odicut-export.mp4").delete(); message = "Export cancelled." }
 
     fun export(destination: Uri) {
         if (exporting || project.clips.isEmpty()) return
@@ -137,7 +140,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val composition = Composition.Builder(EditedMediaItemSequence.Builder(items).build()).build()
             transformer = Transformer.Builder(app).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC).addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                    transformer = null
+                    transformer = null; saving = true
                     viewModelScope.launch {
                         try {
                             withContext(Dispatchers.IO) {
@@ -145,7 +148,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                             }
                             message = "Export saved successfully."
                         } catch (e: Exception) { message = "Could not save export: ${e.message}. Destination may contain a partial file." }
-                        finally { file.delete(); exporting = false; progress = -1 }
+                        finally { file.delete(); saving = false; exporting = false; progress = -1 }
                     }
                 }
                 override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
