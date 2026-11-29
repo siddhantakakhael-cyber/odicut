@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class EditorDialog { NONE, NEW, TRIM, CLIP, LOOK, CANVAS, MUSIC, MORE, TEXT }
+private enum class EditorDialog { NONE, NEW, PROJECTS, SAVE_PROJECT, DELETE_PROJECT, TRIM, CLIP, LOOK, COLOR, CANVAS, MUSIC, SUBTITLES, MORE, TEXT }
 
 @UnstableApi
 @Composable
@@ -59,8 +59,10 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     var position by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf(EditorDialog.NONE) }
+    var snapshotIndex by remember { mutableIntStateOf(0) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.import(it) }
     val musicLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) vm.importMusic(it) }
+    val subtitleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) { dialog = EditorDialog.NONE; vm.importSubtitles(it) } }
     val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { if (it != null) vm.export(it) }
     LaunchedEffect(clip?.uri, clip?.start, clip?.end, vm.selected) {
         player.stop(); player.clearMediaItems(); position = 0; playing = false
@@ -75,11 +77,32 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
 
     when (dialog) {
         EditorDialog.NEW -> AlertDialog(onDismissRequest = { dialog = EditorDialog.NONE }, title = { Text("Start a new project?") }, text = { Text("The timeline will be cleared. Original files are never deleted.") }, confirmButton = { TextButton(onClick = { vm.clear(); dialog = EditorDialog.NONE }) { Text("Clear timeline") } }, dismissButton = { TextButton(onClick = { dialog = EditorDialog.NONE }) { Text("Cancel") } })
+        EditorDialog.PROJECTS -> {
+            val current = vm.snapshots.getOrNull(snapshotIndex.coerceIn(0, (vm.snapshots.size - 1).coerceAtLeast(0)))
+            AlertDialog(onDismissRequest = { dialog = EditorDialog.NONE }, title = { Text("Projects") }, text = { Column {
+                Text("The current project autosaves. Snapshots are saved copies; reopening one replaces the current timeline.", fontSize = 12.sp)
+                TextButton(onClick = { dialog = EditorDialog.SAVE_PROJECT }, enabled = clip != null) { Text("Save current snapshot") }
+                TextButton(onClick = { dialog = EditorDialog.NEW }) { Text("Clear current timeline") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { snapshotIndex-- }, enabled = snapshotIndex > 0) { Icon(Icons.Default.ChevronLeft, "Previous saved project") }
+                    Column(Modifier.weight(1f)) { Text(current?.name ?: "No saved snapshots", maxLines = 1, overflow = TextOverflow.Ellipsis); if (current != null) Text("${snapshotIndex.coerceIn(0, vm.snapshots.lastIndex) + 1} / ${vm.snapshots.size}", fontSize = 12.sp) }
+                    IconButton(onClick = { snapshotIndex++ }, enabled = snapshotIndex < vm.snapshots.lastIndex) { Icon(Icons.Default.ChevronRight, "Next saved project") }
+                }
+                if (current != null) Row { TextButton(onClick = { vm.openSnapshot(current.id); dialog = EditorDialog.NONE }) { Text("Open") }; TextButton(onClick = { snapshotIndex = snapshotIndex.coerceIn(0, vm.snapshots.lastIndex); dialog = EditorDialog.DELETE_PROJECT }) { Text("Delete") } }
+            } }, confirmButton = { TextButton(onClick = { dialog = EditorDialog.NONE }) { Text("Close") } })
+        }
+        EditorDialog.SAVE_PROJECT -> SaveProjectDialog({ dialog = EditorDialog.PROJECTS }) { name -> vm.saveSnapshot(name); snapshotIndex = 0; dialog = EditorDialog.NONE }
+        EditorDialog.DELETE_PROJECT -> {
+            val current = vm.snapshots.getOrNull(snapshotIndex)
+            AlertDialog(onDismissRequest = { dialog = EditorDialog.PROJECTS }, title = { Text("Delete snapshot?") }, text = { Text("${current?.name ?: "Snapshot"} will be removed. Source files and the current timeline are not deleted.") }, confirmButton = { TextButton(onClick = { current?.let { vm.deleteSnapshot(it.id) }; snapshotIndex = (snapshotIndex - 1).coerceAtLeast(0); dialog = EditorDialog.PROJECTS }) { Text("Delete") } }, dismissButton = { TextButton(onClick = { dialog = EditorDialog.PROJECTS }) { Text("Cancel") } })
+        }
         EditorDialog.TRIM -> if (clip != null) TrimDialog(clip, { dialog = EditorDialog.NONE }) { a, b -> vm.trim(a, b) }
         EditorDialog.CLIP -> if (clip != null) ClipSettingsDialog(clip, { dialog = EditorDialog.NONE }, vm::clipSettings)
         EditorDialog.LOOK -> LookDialog(project, { dialog = EditorDialog.NONE }, vm::rotate, vm::flipHorizontal, vm::flipVertical, vm::brightness)
+        EditorDialog.COLOR -> ColorDialog(project.contrast, project.saturation, { dialog = EditorDialog.NONE }, vm::color)
+        EditorDialog.SUBTITLES -> AlertDialog(onDismissRequest = { dialog = EditorDialog.NONE }, title = { Text("SRT subtitles") }, text = { Column { Text("${project.subtitles.size} cues · burned into export only. Import UTF-8 SRT with non-overlapping cues.", fontSize = 12.sp); TextButton(onClick = { subtitleLauncher.launch(arrayOf("text/*", "application/x-subrip", "application/octet-stream")) }) { Text("Import SRT") }; if (project.subtitles.isNotEmpty()) TextButton(onClick = { vm.removeSubtitles(); dialog = EditorDialog.NONE }) { Text("Remove subtitles") } } }, confirmButton = { TextButton(onClick = { dialog = EditorDialog.NONE }) { Text("Close") } })
         EditorDialog.CANVAS -> CanvasDialog(project.aspect, { dialog = EditorDialog.NONE }, vm::aspect)
-        EditorDialog.MORE -> AlertDialog(onDismissRequest = { dialog = EditorDialog.NONE }, title = { Text("More tools") }, text = { Column { TextButton(onClick = { dialog = EditorDialog.CANVAS }) { Text("Export canvas") }; TextButton(onClick = { dialog = EditorDialog.MUSIC }) { Text("Background music") } } }, confirmButton = { TextButton(onClick = { dialog = EditorDialog.NONE }) { Text("Close") } })
+        EditorDialog.MORE -> AlertDialog(onDismissRequest = { dialog = EditorDialog.NONE }, title = { Text("More tools") }, text = { Column { TextButton(onClick = { dialog = EditorDialog.CANVAS }) { Text("Export canvas") }; TextButton(onClick = { dialog = EditorDialog.MUSIC }) { Text("Background music") }; TextButton(onClick = { dialog = EditorDialog.SUBTITLES }) { Text("SRT subtitles") }; TextButton(onClick = { dialog = EditorDialog.COLOR }) { Text("Color adjustments") } } }, confirmButton = { TextButton(onClick = { dialog = EditorDialog.NONE }) { Text("Close") } })
         EditorDialog.MUSIC -> MusicDialog(project.music, { dialog = EditorDialog.NONE }, { musicLauncher.launch(arrayOf("audio/*")) }, vm::musicVolume, vm::removeMusic)
         EditorDialog.TEXT -> CaptionDialog(project.caption, { dialog = EditorDialog.NONE }, vm::caption)
         EditorDialog.NONE -> Unit
@@ -91,7 +114,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp)) {
             Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("OdiCut", Modifier.weight(1f), fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, color = Color.White)
-                TextButton(onClick = { dialog = EditorDialog.NEW }, enabled = !vm.exporting && clip != null, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("New") }
+                TextButton(onClick = { dialog = EditorDialog.PROJECTS }, enabled = !vm.exporting, contentPadding = PaddingValues(horizontal = 5.dp)) { Text("Projects") }
                 TextButton(onClick = { importLauncher.launch(arrayOf("video/*")) }, enabled = !vm.exporting, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("+ Add") }
                 Button(onClick = { saveLauncher.launch("OdiCut-${System.currentTimeMillis()}.mp4") }, enabled = !vm.exporting && clip != null, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Export") }
             }
@@ -160,6 +183,24 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             OutlinedTextField(end, { end = it }, label = { Text("End") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
         }
     }, confirmButton = { TextButton(onClick = { if (a != null && b != null) { apply((a * 1000).toLong(), (b * 1000).toLong()); dismiss() } }, enabled = a != null && b != null && a.isFinite() && b.isFinite()) { Text("Apply") } }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+}
+
+@Composable private fun SaveProjectDialog(dismiss: () -> Unit, save: (String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Save snapshot") }, text = { OutlinedTextField(value = name, onValueChange = { name = it.take(60) }, singleLine = true, label = { Text("Project name") }) }, confirmButton = { TextButton(onClick = { save(name) }, enabled = name.isNotBlank()) { Text("Save") } }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+}
+
+@Composable private fun ColorDialog(initialContrast: Float, initialSaturation: Float, dismiss: () -> Unit, apply: (Float, Float) -> Unit) {
+    var contrast by remember { mutableFloatStateOf(initialContrast) }
+    var saturation by remember { mutableFloatStateOf(initialSaturation) }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Color · all clips") }, text = { Column {
+        Text("Applied during export, not shown in preview.", fontSize = 12.sp)
+        Text("Contrast: ${"%.1f".format(contrast)}")
+        Slider(value = contrast, onValueChange = { contrast = it }, valueRange = -1f..1f)
+        Text("Saturation: ${saturation.toInt()}")
+        Slider(value = saturation, onValueChange = { saturation = it }, valueRange = -100f..100f)
+        TextButton(onClick = { contrast = 0f; saturation = 0f }) { Text("Reset") }
+    } }, confirmButton = { TextButton(onClick = { apply(contrast, saturation); dismiss() }) { Text("Apply") } }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
 }
 
 @Composable private fun ClipSettingsDialog(clip: Clip, dismiss: () -> Unit, apply: (Float, Float, Boolean) -> Unit) {

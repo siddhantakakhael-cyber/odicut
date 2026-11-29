@@ -9,6 +9,7 @@ import android.net.Uri
 import android.text.SpannableString
 import android.graphics.Color
 import android.text.style.ForegroundColorSpan
+import android.text.style.BackgroundColorSpan
 import android.text.style.StyleSpan
 import android.graphics.Typeface
 import androidx.compose.runtime.getValue
@@ -29,6 +30,9 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Brightness
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.OverlaySettings
+import androidx.media3.effect.Contrast
+import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.TextOverlay
@@ -49,12 +53,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-data class Project(val clips: List<Clip> = emptyList(), val rotation: Int = 0, val brightness: Float = 0f, val caption: String = "", val flipHorizontal: Boolean = false, val flipVertical: Boolean = false, val aspect: String = "original", val music: MusicTrack? = null)
+data class ProjectSnapshot(val id: String, val name: String, val json: String)
+
+data class Project(val clips: List<Clip> = emptyList(), val rotation: Int = 0, val brightness: Float = 0f, val caption: String = "", val flipHorizontal: Boolean = false, val flipVertical: Boolean = false, val aspect: String = "original", val music: MusicTrack? = null, val subtitles: List<SubtitleCue> = emptyList(), val contrast: Float = 0f, val saturation: Float = 0f)
 
 @UnstableApi
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("odicut_project", 0)
     var project by mutableStateOf(load()); private set
+    var snapshots by mutableStateOf(loadSnapshots()); private set
     var selected by mutableStateOf(0); private set
     var message by mutableStateOf(""); private set
     var exporting by mutableStateOf(false); private set
@@ -65,17 +72,50 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var transformer: Transformer? = null
     private val undo = ArrayDeque<Project>()
     private val redo = ArrayDeque<Project>()
-    private fun load(): Project = try {
-        val o = JSONObject(prefs.getString("project", "{}") ?: "{}")
+    private fun load(): Project = try { parseProject(prefs.getString("project", "{}") ?: "{}") } catch (_: Exception) { Project() }
+    private fun parseProject(json: String): Project {
+        val o = JSONObject(json)
         val a = o.optJSONArray("clips") ?: JSONArray()
-        Project((0 until a.length()).map { i -> a.getJSONObject(i).let { Clip(it.getString("uri"), it.getString("name"), it.getLong("duration"), it.getLong("start"), it.getLong("end"), ClipSpeeds.fromStored(it.optDouble("speed", 1.0)), ClipVolume.fromStored(it.optDouble("volume", 1.0)), it.optBoolean("muted", false)) } }, o.optInt("rotation", 0), o.optDouble("brightness", 0.0).toFloat().coerceIn(-1f, 1f), o.optString("caption", ""), o.optBoolean("flipHorizontal", false), o.optBoolean("flipVertical", false), o.optString("aspect", "original").takeIf { it in listOf("original", "16:9", "9:16", "1:1") } ?: "original",
-            o.optJSONObject("music")?.let { MusicTrack(it.getString("uri"), it.getString("name"), it.getLong("duration"), ClipVolume.fromStored(it.optDouble("volume", 0.5))) })
-    } catch (_: Exception) { Project() }
+        return Project((0 until a.length()).map { i -> a.getJSONObject(i).let { Clip(it.getString("uri"), it.getString("name"), it.getLong("duration"), it.getLong("start"), it.getLong("end"), ClipSpeeds.fromStored(it.optDouble("speed", 1.0)), ClipVolume.fromStored(it.optDouble("volume", 1.0)), it.optBoolean("muted", false)) } }, o.optInt("rotation", 0), o.optDouble("brightness", 0.0).toFloat().coerceIn(-1f, 1f), o.optString("caption", ""), o.optBoolean("flipHorizontal", false), o.optBoolean("flipVertical", false), o.optString("aspect", "original").takeIf { it in listOf("original", "16:9", "9:16", "1:1") } ?: "original",
+            o.optJSONObject("music")?.let { MusicTrack(it.getString("uri"), it.getString("name"), it.getLong("duration"), ClipVolume.fromStored(it.optDouble("volume", 0.5))) },
+            (o.optJSONArray("subtitles") ?: JSONArray()).let { array -> (0 until minOf(array.length(), 500)).map { i -> array.getJSONObject(i).let { SubtitleCue(it.getLong("start"), it.getLong("end"), it.getString("text")) } } },
+            o.optDouble("contrast", 0.0).toFloat().coerceIn(-1f, 1f), o.optDouble("saturation", 0.0).toFloat().coerceIn(-100f, 100f))
+    }
+    private fun loadSnapshots(): List<ProjectSnapshot> = try {
+        val a = JSONArray(prefs.getString("snapshots", "[]") ?: "[]")
+        (0 until minOf(a.length(), 30)).map { i -> a.getJSONObject(i).let { ProjectSnapshot(it.getString("id"), it.getString("name"), it.getString("json")) } }
+    } catch (_: Exception) { emptyList() }
+    private fun saveSnapshots() {
+        val a = JSONArray()
+        snapshots.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("json", it.json)) }
+        prefs.edit().putString("snapshots", a.toString()).apply()
+    }
+    fun saveSnapshot(name: String) {
+        if (exporting) return
+        val label = name.trim().take(60)
+        if (label.isEmpty()) { message = "Enter a project name."; return }
+        if (snapshots.size >= 30) { message = "Maximum 30 saved snapshots; delete one first."; return }
+        save()
+        val json = prefs.getString("project", "{}") ?: "{}"
+        snapshots = listOf(ProjectSnapshot(java.util.UUID.randomUUID().toString(), label, json)) + snapshots
+        saveSnapshots(); message = "Project snapshot saved."
+    }
+    fun openSnapshot(id: String) {
+        if (exporting) return
+        val snapshot = snapshots.firstOrNull { it.id == id } ?: return
+        try { change(parseProject(snapshot.json)); selected = 0; message = "Opened ${snapshot.name}." }
+        catch (e: Exception) { message = "Could not open project snapshot: ${e.message}" }
+    }
+    fun deleteSnapshot(id: String) {
+        if (exporting) return
+        snapshots = snapshots.filterNot { it.id == id }; saveSnapshots()
+    }
     private fun save() {
         val a = JSONArray()
         project.clips.forEach { a.put(JSONObject().put("uri", it.uri).put("name", it.name).put("duration", it.duration).put("start", it.start).put("end", it.end).put("speed", it.speed.toDouble()).put("volume", it.volume.toDouble()).put("muted", it.muted)) }
         val music = project.music?.let { JSONObject().put("uri", it.uri).put("name", it.name).put("duration", it.duration).put("volume", it.volume.toDouble()) }
-        prefs.edit().putString("project", JSONObject().put("clips", a).put("rotation", project.rotation).put("brightness", project.brightness.toDouble()).put("caption", project.caption).put("flipHorizontal", project.flipHorizontal).put("flipVertical", project.flipVertical).put("aspect", project.aspect).put("music", music ?: JSONObject.NULL).toString()).apply()
+        val subtitles = JSONArray().also { array -> project.subtitles.forEach { cue -> array.put(JSONObject().put("start", cue.startMs).put("end", cue.endMs).put("text", cue.text)) } }
+        prefs.edit().putString("project", JSONObject().put("clips", a).put("rotation", project.rotation).put("brightness", project.brightness.toDouble()).put("caption", project.caption).put("flipHorizontal", project.flipHorizontal).put("flipVertical", project.flipVertical).put("aspect", project.aspect).put("music", music ?: JSONObject.NULL).put("subtitles", subtitles).put("contrast", project.contrast.toDouble()).put("saturation", project.saturation.toDouble()).toString()).apply()
     }
     private fun change(p: Project) {
         if (exporting || p == project) return
@@ -142,6 +182,37 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun removeMusic() { if (project.music != null) change(project.copy(music = null)) }
 
+    fun importSubtitles(uri: Uri) {
+        if (exporting) return
+        val context = getApplication<Application>()
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                        val output = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            require(output.size() <= 262144) { "Subtitle file is too large" }
+                        }
+                        output.toByteArray()
+                    } ?: error("Cannot open file")
+                    require(bytes.size <= 262144) { "Subtitle file is too large" }
+                    val text = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+                    SrtParser.parse(text)
+                }
+            }
+            if (exporting) return@launch
+            result.fold(onSuccess = { change(project.copy(subtitles = it)); message = "Imported ${it.size} subtitles for export." }, onFailure = { message = "Subtitle import failed: ${it.message}" })
+        }
+    }
+    fun removeSubtitles() = change(project.copy(subtitles = emptyList()))
+    fun color(contrast: Float, saturation: Float) {
+        if (contrast.isFinite() && saturation.isFinite()) change(project.copy(contrast = contrast.coerceIn(-1f, 1f), saturation = saturation.coerceIn(-100f, 100f)))
+    }
+
     fun trim(start: Long, end: Long) {
         val c = project.clips.getOrNull(selected) ?: return
         if (start < 0 || end > c.duration || end - start < 100) { message = "Invalid trim: use a range of at least 0.1 seconds within the source."; return }
@@ -189,6 +260,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 "1:1" -> videoEffects.add(Presentation.createForWidthAndHeight(720, 720, Presentation.LAYOUT_SCALE_TO_FIT))
             }
             if (snapshot.brightness != 0f) videoEffects.add(Brightness(snapshot.brightness))
+            if (snapshot.contrast != 0f) videoEffects.add(Contrast(snapshot.contrast))
+            if (snapshot.saturation != 0f) videoEffects.add(HslAdjustment.Builder().adjustSaturation(snapshot.saturation).build())
             if (snapshot.caption.isNotBlank()) {
                 val text = SpannableString(snapshot.caption)
                 text.setSpan(ForegroundColorSpan(Color.WHITE), 0, text.length, 0)
@@ -217,7 +290,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 EditedMediaItem.Builder(media).setEffects(Effects(audioEffects, clipEffects)).build()
             }
             val mainSequence = EditedMediaItemSequence.Builder(items).build()
-            val composition = if (snapshot.music == null) Composition.Builder(mainSequence).build() else {
+            val compositionBuilder = if (snapshot.music == null) Composition.Builder(mainSequence) else {
                 val music = snapshot.music
                 val endMs = musicDurationForExport(music, snapshot.clips)
                 check(endMs > 0) { "Timeline is too short for music." }
@@ -229,8 +302,27 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val musicItem = EditedMediaItem.Builder(musicMedia).setRemoveVideo(true)
                     .setEffects(Effects(listOf(ToInt16PcmAudioProcessor(), mixer), emptyList())).build()
                 val musicSequence = EditedMediaItemSequence.Builder(musicItem).build()
-                Composition.Builder(mainSequence, musicSequence).experimentalSetForceAudioTrack(true).build()
+                Composition.Builder(mainSequence, musicSequence).experimentalSetForceAudioTrack(true)
             }
+            if (snapshot.subtitles.isNotEmpty()) {
+                val visible = OverlaySettings.Builder().setBackgroundFrameAnchor(0f, -0.75f).build()
+                val hidden = OverlaySettings.Builder().setAlphaScale(0f).build()
+                val overlay = object : TextOverlay() {
+                    override fun getText(presentationTimeUs: Long): SpannableString {
+                        val cue = SrtParser.cueAt(snapshot.subtitles, presentationTimeUs / 1000)
+                        return SpannableString(cue?.text ?: " ").also { text ->
+                            if (cue != null) {
+                                text.setSpan(ForegroundColorSpan(Color.WHITE), 0, text.length, 0)
+                                text.setSpan(BackgroundColorSpan(Color.BLACK), 0, text.length, 0)
+                            }
+                        }
+                    }
+                    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings =
+                        if (SrtParser.cueAt(snapshot.subtitles, presentationTimeUs / 1000) == null) hidden else visible
+                }
+                compositionBuilder.setEffects(Effects(emptyList(), listOf(OverlayEffect(listOf(overlay)))))
+            }
+            val composition = compositionBuilder.build()
             transformer = Transformer.Builder(app).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC).addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     transformer = null; saving = true

@@ -24,4 +24,10 @@ This prototype uses AndroidX Media3 1.5.1 Transformer and device MediaCodec (Apa
 
 ## Not implemented
 
-Multi-track compositing, live timeline composition/effect preview, transitions, keyframes, speed ramps/reverse/stabilization, advanced audio, subtitles, AI, templates, project library, WorkManager exports, Room/DataStore, MCP server and Python client are **not implemented**. No network server, AI service, or arbitrary command execution is exposed. These require substantial additional engineering, security review, licensing evaluation and real-device testing before a production claim is appropriate.
+Multi-track compositing, live timeline composition/effect preview, transitions, keyframes, speed ramps/reverse/stabilization, advanced audio, subtitle generation/editing, AI, templates, cloud project library, WorkManager exports, Room/DataStore, MCP server and Python client are **not implemented**. No network server, AI service, or arbitrary command execution is exposed. These require substantial additional engineering, security review, licensing evaluation and real-device testing before a production claim is appropriate.
+
+## Subtitles and snapshots
+
+- **More → SRT subtitles** imports UTF-8 SRT (up to 256 KiB / 500 non-overlapping cues, 160 characters per cue). Cues are burned into the export at their timeline times, not shown in the selected-clip preview. It is not speech recognition or editable multi-track captions. Formatting tags are treated as plain text.
+- **More → Color adjustments** applies global contrast and saturation during export. These are not visible in the preview.
+- **Projects** can save, open and delete up to 30 named local snapshots. The active project autosaves; snapshots are point-in-time copies, not automatically updated. They retain references to the original files, not copies: removing or revoking access to a source may prevent later editing/export. App uninstall deletes the snapshots. Undo history remains session-only.
