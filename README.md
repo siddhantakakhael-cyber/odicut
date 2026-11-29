@@ -24,10 +24,20 @@ This prototype uses AndroidX Media3 1.5.1 Transformer and device MediaCodec (Apa
 
 ## Not implemented
 
-Multi-track compositing, live multi-track composition/effect preview, transitions, keyframes, speed ramps/reverse/stabilization, advanced audio, subtitle generation/editing, AI, templates, cloud project library, WorkManager exports, Room/DataStore, MCP server and Python client are **not implemented**. No network server, AI service, or arbitrary command execution is exposed. These require substantial additional engineering, security review, licensing evaluation and real-device testing before a production claim is appropriate.
+General multi-track timeline editing, live multi-track composition/effect preview, crossfade and other transition types, keyframes, speed ramps/reverse/stabilization, advanced audio, subtitle generation/editing, AI, templates, cloud project library, WorkManager exports, Room/DataStore are **not implemented**. No AI service or arbitrary command execution is exposed. These require substantial additional engineering, security review, licensing evaluation and real-device testing before a production claim is appropriate.
 
 ## Subtitles and snapshots
 
 - **More → SRT subtitles** imports UTF-8 SRT (up to 256 KiB / 500 non-overlapping cues, 160 characters per cue). Cues are burned into the export at their timeline times, not shown in the selected-clip preview. It is not speech recognition or editable multi-track captions. Formatting tags are treated as plain text.
-- **More → Color adjustments** applies global contrast and saturation during export. These are not visible in the preview.
+- **More → Canvas, color & transitions → Color adjustments** applies global contrast and saturation during export. These are not visible in the preview.
 - **Projects** can save, open and delete up to 30 named local snapshots. The active project autosaves; snapshots are point-in-time copies, not automatically updated. They retain references to the original files, not copies: removing or revoking access to a source may prevent later editing/export. App uninstall deletes the snapshots. Undo history remains session-only.
+
+## Transitions and MCP automation
+
+- **More → Canvas, color & transitions → Transitions** can add a dip-to-black at each cut, calculated from the estimated output timeline (up to 250 ms on each side); audio does not fade. This is not a crossfade and appears only in export.
+- **More → MCP automation** starts an optional MCP 2025-03-26 Streamable HTTP endpoint on IPv4 loopback only, disabled by default and stopped when the editor is cleared. Each start generates a new 256-bit bearer token; requests with an Origin header are rejected. A single MCP session is supported. Supported tools: `get_project`, `set_caption`, `set_clip_speed`, `set_clip_volume`. It cannot read arbitrary files or run commands. Treat the token as a password. Android INTERNET permission is required for the local socket.
+- On a computer connected over ADB: `adb forward tcp:8765 tcp:8765`, set environment variable `ODICUT_MCP_TOKEN` to the token displayed by the app, then run `python3 tools/mcp_client.py get_project`. Example: `python3 tools/mcp_client.py set_caption --args '{"text":"Hello"}'`. The server only accepts Host 127.0.0.1:8765 or localhost:8765, and does not allow browser origins. Keep the app open; stop the server after use. MCP is a limited subset and has not undergone an external security or interoperability audit.
+
+## Picture-in-picture
+
+**More → Picture-in-picture** adds one muted, looping video overlay at a fixed 35% scale in a chosen corner for the whole timeline, plus the optional music track. This is an export-only composite, not a draggable or general-purpose multi-track editor. The overlay is the primary video stream, so its frame rate controls output timing. Media3 requires SDR inputs with matching color info and compatible device decoders; incompatible files may fail export. This path has not been tested on a physical device.

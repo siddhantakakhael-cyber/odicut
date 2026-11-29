@@ -56,7 +56,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class EditorDialog { NONE, NEW, PROJECTS, SAVE_PROJECT, DELETE_PROJECT, TRIM, CLIP, LOOK, COLOR, CANVAS, MUSIC, SUBTITLES, MORE, TEXT }
+private enum class EditorDialog { NONE, NEW, PROJECTS, SAVE_PROJECT, DELETE_PROJECT, TRIM, CLIP, LOOK, COLOR, CANVAS, MUSIC, SUBTITLES, TRANSITION, OVERLAY, MCP, MORE, EFFECTS, TEXT }
 
 @UnstableApi
 @Composable
@@ -85,6 +85,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     var dialog by remember { mutableStateOf(EditorDialog.NONE) }
     var snapshotIndex by remember { mutableIntStateOf(0) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.import(it) }
+    val overlayLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) vm.importOverlay(it) }
     val musicLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) vm.importMusic(it) }
     val subtitleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) { dialog = EditorDialog.NONE; vm.importSubtitles(it) } }
     val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { if (it != null) vm.export(it) }
@@ -138,7 +139,36 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
         EditorDialog.COLOR -> ColorDialog(project.contrast, project.saturation, { dialog = EditorDialog.NONE }, vm::color)
         EditorDialog.SUBTITLES -> AlertDialog(onDismissRequest = { dialog = EditorDialog.NONE }, title = { Text("SRT subtitles") }, text = { Column { Text("${project.subtitles.size} cues · burned into export only. Import UTF-8 SRT with non-overlapping cues.", fontSize = 12.sp); TextButton(onClick = { subtitleLauncher.launch(arrayOf("text/*", "application/x-subrip", "application/octet-stream")) }) { Text("Import SRT") }; if (project.subtitles.isNotEmpty()) TextButton(onClick = { vm.removeSubtitles(); dialog = EditorDialog.NONE }) { Text("Remove subtitles") } } }, confirmButton = { TextButton(onClick = { dialog = EditorDialog.NONE }) { Text("Close") } })
         EditorDialog.CANVAS -> CanvasDialog(project.aspect, { dialog = EditorDialog.NONE }, vm::aspect)
-        EditorDialog.MORE -> AlertDialog(onDismissRequest = { dialog = EditorDialog.NONE }, title = { Text("More tools") }, text = { Column { TextButton(onClick = { dialog = EditorDialog.CANVAS }) { Text("Export canvas") }; TextButton(onClick = { dialog = EditorDialog.MUSIC }) { Text("Background music") }; TextButton(onClick = { dialog = EditorDialog.SUBTITLES }) { Text("SRT subtitles") }; TextButton(onClick = { dialog = EditorDialog.COLOR }) { Text("Color adjustments") } } }, confirmButton = { TextButton(onClick = { dialog = EditorDialog.NONE }) { Text("Close") } })
+        EditorDialog.OVERLAY -> OverlayDialog(project.overlay, { dialog = EditorDialog.NONE }, { overlayLauncher.launch(arrayOf("video/*")) }, vm::overlayCorner, vm::removeOverlay)
+        EditorDialog.TRANSITION -> AlertDialog(onDismissRequest = { dialog = EditorDialog.NONE }, title = { Text("Transitions") }, text = { Column {
+            Text("Optional dip to black at every cut. About 0.25 seconds on each side; audio is not faded. Visible in export only.", fontSize = 12.sp)
+            TextButton(onClick = { vm.transitions(false); dialog = EditorDialog.NONE }) { Text(if (!project.fadeTransitions) "✓  Cut" else "    Cut") }
+            TextButton(onClick = { vm.transitions(true); dialog = EditorDialog.NONE }) { Text(if (project.fadeTransitions) "✓  Dip to black" else "    Dip to black") }
+        } }, confirmButton = { TextButton(onClick = { dialog = EditorDialog.NONE }) { Text("Close") } })
+        EditorDialog.MCP -> {
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            AlertDialog(onDismissRequest = { dialog = EditorDialog.NONE }, title = { Text("MCP automation") }, text = { Column {
+                Text("Optional local server. Only trusted clients with the token can edit this project. Use ADB port forwarding; server stops when OdiCut closes.", fontSize = 12.sp)
+                if (vm.mcpRunning) {
+                    Text("127.0.0.1:8765/mcp", fontSize = 12.sp)
+                    Text("Token: ${vm.mcpToken}", fontSize = 10.sp)
+                    TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(vm.mcpToken)) }) { Text("Copy token") }
+                    TextButton(onClick = { vm.stopMcp() }) { Text("Stop server") }
+                } else TextButton(onClick = { vm.startMcp() }) { Text("Start local server") }
+            } }, confirmButton = { TextButton(onClick = { dialog = EditorDialog.NONE }) { Text("Close") } })
+        }
+        EditorDialog.MORE -> AlertDialog(onDismissRequest = { dialog = EditorDialog.NONE }, title = { Text("More tools") }, text = { Column {
+            TextButton(onClick = { dialog = EditorDialog.EFFECTS }) { Text("Canvas, color & transitions") }
+            TextButton(onClick = { dialog = EditorDialog.MUSIC }) { Text("Background music") }
+            TextButton(onClick = { dialog = EditorDialog.OVERLAY }) { Text("Picture-in-picture") }
+            TextButton(onClick = { dialog = EditorDialog.SUBTITLES }) { Text("SRT subtitles") }
+            TextButton(onClick = { dialog = EditorDialog.MCP }) { Text("MCP automation") }
+        } }, confirmButton = { TextButton(onClick = { dialog = EditorDialog.NONE }) { Text("Close") } })
+        EditorDialog.EFFECTS -> AlertDialog(onDismissRequest = { dialog = EditorDialog.NONE }, title = { Text("Canvas & effects") }, text = { Column {
+            TextButton(onClick = { dialog = EditorDialog.CANVAS }) { Text("Export canvas") }
+            TextButton(onClick = { dialog = EditorDialog.COLOR }) { Text("Color adjustments") }
+            TextButton(onClick = { dialog = EditorDialog.TRANSITION }) { Text("Transitions") }
+        } }, confirmButton = { TextButton(onClick = { dialog = EditorDialog.NONE }) { Text("Close") } })
         EditorDialog.MUSIC -> MusicDialog(project.music, { dialog = EditorDialog.NONE }, { musicLauncher.launch(arrayOf("audio/*")) }, vm::musicVolume, vm::removeMusic)
         EditorDialog.TEXT -> CaptionDialog(project.caption, { dialog = EditorDialog.NONE }, vm::caption)
         EditorDialog.NONE -> Unit
@@ -197,7 +227,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 Tool("Clip", Icons.Default.Speed, canEdit) { dialog = EditorDialog.CLIP }
                 Tool("Look", Icons.Default.Tune, canEdit) { dialog = EditorDialog.LOOK }
-                Tool("More", Icons.Default.MoreHoriz, canEdit) { dialog = EditorDialog.MORE }
+                Tool("More", Icons.Default.MoreHoriz, !vm.exporting) { dialog = EditorDialog.MORE }
                 Tool("Text", Icons.Default.Title, canEdit) { dialog = EditorDialog.TEXT }
             }
         }
@@ -300,6 +330,20 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             Slider(value = value, onValueChange = { value = it }, valueRange = -1f..1f)
         }
     }, confirmButton = { TextButton(onClick = { brightness(value); dismiss() }) { Text("Done") } })
+}
+
+@Composable private fun OverlayDialog(overlay: OverlayTrack?, dismiss: () -> Unit, choose: () -> Unit, corner: (String) -> Unit, remove: () -> Unit) {
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Picture-in-picture") }, text = { Column {
+        Text("A muted video loops from the start in the selected corner during export. It is not shown in preview. SDR inputs with matching color info are required.", fontSize = 12.sp)
+        if (overlay != null) {
+            Text(overlay.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
+            listOf(OverlayCorners.values.take(2), OverlayCorners.values.drop(2)).forEach { row -> Row {
+                row.forEach { item -> FilterChip(selected = overlay.corner == item, onClick = { corner(item) }, label = { Text(item.replace('-', ' '), fontSize = 11.sp) }, modifier = Modifier.padding(end = 4.dp)) }
+            } }
+            TextButton(onClick = { remove(); dismiss() }) { Text("Remove overlay") }
+        }
+        TextButton(onClick = choose) { Text(if (overlay == null) "Choose video" else "Replace video") }
+    } }, confirmButton = { TextButton(onClick = dismiss) { Text("Close") } })
 }
 
 @Composable private fun MusicDialog(music: MusicTrack?, dismiss: () -> Unit, choose: () -> Unit, setVolume: (Float) -> Unit, remove: () -> Unit) {
