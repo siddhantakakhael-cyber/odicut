@@ -6,10 +6,10 @@ OdiCut is an **early-stage Android video editor**, not yet the CapCut-level prod
 
 - Import device videos with Android's Storage Access Framework (persistent read access), keeping the originals untouched.
 - A saved, single-track ordered clip timeline with selection, duplicate, delete, reorder, undo/redo (undo history is session-only), source-time numeric trim, and split at the selected clip's preview playhead.
-- Media3 playback of the selected trimmed clip. The preview is not a full timeline composition and does not show look/text adjustments.
-- Export the ordered sequence to an MP4 using Media3 Transformer, with global rotation, brightness, and static text overlay. Android asks where to save the output. Render happens while the app remains open; it is not a background job.
+- Media3 playback of the selected trimmed clip using play/pause and one-second step buttons (no seek slider). The preview is not a full timeline composition and does not show look/text adjustments.
+- Export the ordered sequence to an MP4 using Media3 Transformer, with global rotation, horizontal/vertical flip, brightness, static text overlay, and optional 16:9, 9:16 or square export canvas (fit with black bars). Android asks where to save the output. Render happens while the app remains open; it is not a background job.
 
-Exports depend on the input codecs, available device decoders/encoders, memory, and Android Media3 composition limitations. Some combinations of files (for example different audio/video track layouts) may fail. Error messages are shown; failed exports may leave an empty or partially written destination. There is no promise of lossless rendering. Do not select an original file as your export destination. Test exports on the intended device and keep backups of important material.
+Exports depend on the input codecs, available device decoders/encoders, memory, and Android Media3 composition limitations. Some combinations of files (for example different audio/video track layouts) may fail. Error messages are shown; failed exports may leave an empty or partially written destination. There is no promise of lossless rendering. Choose a new file as your export destination; exact matching source URIs are rejected, although providers may expose the same file under different URIs. Test exports on the intended device and keep backups of important material.
 
 ## Build / APK
 

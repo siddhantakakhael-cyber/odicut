@@ -20,6 +20,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Brightness
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.TextOverlay
 import androidx.media3.transformer.Composition
@@ -40,7 +41,7 @@ import java.io.File
 
 // Times are source-media milliseconds. Source URIs are never modified.
 data class Clip(val uri: String, val name: String, val duration: Long, val start: Long = 0, val end: Long = duration)
-data class Project(val clips: List<Clip> = emptyList(), val rotation: Int = 0, val brightness: Float = 0f, val caption: String = "")
+data class Project(val clips: List<Clip> = emptyList(), val rotation: Int = 0, val brightness: Float = 0f, val caption: String = "", val flipHorizontal: Boolean = false, val flipVertical: Boolean = false, val aspect: String = "original")
 
 @UnstableApi
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
@@ -59,12 +60,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun load(): Project = try {
         val o = JSONObject(prefs.getString("project", "{}") ?: "{}")
         val a = o.optJSONArray("clips") ?: JSONArray()
-        Project((0 until a.length()).map { i -> a.getJSONObject(i).let { Clip(it.getString("uri"), it.getString("name"), it.getLong("duration"), it.getLong("start"), it.getLong("end")) } }, o.optInt("rotation", 0), o.optDouble("brightness", 0.0).toFloat().coerceIn(-1f, 1f), o.optString("caption", ""))
+        Project((0 until a.length()).map { i -> a.getJSONObject(i).let { Clip(it.getString("uri"), it.getString("name"), it.getLong("duration"), it.getLong("start"), it.getLong("end")) } }, o.optInt("rotation", 0), o.optDouble("brightness", 0.0).toFloat().coerceIn(-1f, 1f), o.optString("caption", ""), o.optBoolean("flipHorizontal", false), o.optBoolean("flipVertical", false), o.optString("aspect", "original").takeIf { it in listOf("original", "16:9", "9:16", "1:1") } ?: "original")
     } catch (_: Exception) { Project() }
     private fun save() {
         val a = JSONArray()
         project.clips.forEach { a.put(JSONObject().put("uri", it.uri).put("name", it.name).put("duration", it.duration).put("start", it.start).put("end", it.end)) }
-        prefs.edit().putString("project", JSONObject().put("clips", a).put("rotation", project.rotation).put("brightness", project.brightness.toDouble()).put("caption", project.caption).toString()).apply()
+        prefs.edit().putString("project", JSONObject().put("clips", a).put("rotation", project.rotation).put("brightness", project.brightness.toDouble()).put("caption", project.caption).put("flipHorizontal", project.flipHorizontal).put("flipVertical", project.flipVertical).put("aspect", project.aspect).toString()).apply()
     }
     private fun change(p: Project) {
         if (exporting || p == project) return
@@ -112,6 +113,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun duplicate() { val c = project.clips.getOrNull(selected) ?: return; change(project.copy(clips = project.clips.toMutableList().also { it.add(selected + 1, c) })); selected++ }
     fun move(delta: Int) { val to = selected + delta; if (to !in project.clips.indices) return; val items = project.clips.toMutableList(); val c = items.removeAt(selected); items.add(to, c); change(project.copy(clips = items)); selected = to }
     fun rotate() = change(project.copy(rotation = (project.rotation + 90) % 360))
+    fun flipHorizontal() = change(project.copy(flipHorizontal = !project.flipHorizontal))
+    fun flipVertical() = change(project.copy(flipVertical = !project.flipVertical))
+    fun aspect(value: String) { if (value in listOf("original", "16:9", "9:16", "1:1")) change(project.copy(aspect = value)) }
     fun brightness(value: Float) = change(project.copy(brightness = value.coerceIn(-1f, 1f)))
     fun caption(value: String) = change(project.copy(caption = value.take(500)))
     fun clear() { change(Project()); selected = 0 }
@@ -119,13 +123,22 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun export(destination: Uri) {
         if (exporting || project.clips.isEmpty()) return
+        if (project.clips.any { it.uri == destination.toString() }) { message = "Choose a new destination; source videos cannot be overwritten."; return }
         val app = getApplication<Application>()
         val snapshot = project
         val file = File(app.cacheDir, "odicut-export.mp4")
         file.delete(); exporting = true; progress = -1
         try {
             val videoEffects = mutableListOf<Effect>()
-            if (snapshot.rotation != 0) videoEffects.add(ScaleAndRotateTransformation.Builder().setRotationDegrees(snapshot.rotation.toFloat()).build())
+            if (snapshot.rotation != 0 || snapshot.flipHorizontal || snapshot.flipVertical) videoEffects.add(
+                ScaleAndRotateTransformation.Builder().setRotationDegrees(snapshot.rotation.toFloat())
+                    .setScale(if (snapshot.flipHorizontal) -1f else 1f, if (snapshot.flipVertical) -1f else 1f).build()
+            )
+            when (snapshot.aspect) {
+                "16:9" -> videoEffects.add(Presentation.createForWidthAndHeight(1280, 720, Presentation.LAYOUT_SCALE_TO_FIT))
+                "9:16" -> videoEffects.add(Presentation.createForWidthAndHeight(720, 1280, Presentation.LAYOUT_SCALE_TO_FIT))
+                "1:1" -> videoEffects.add(Presentation.createForWidthAndHeight(720, 720, Presentation.LAYOUT_SCALE_TO_FIT))
+            }
             if (snapshot.brightness != 0f) videoEffects.add(Brightness(snapshot.brightness))
             if (snapshot.caption.isNotBlank()) {
                 val text = SpannableString(snapshot.caption)

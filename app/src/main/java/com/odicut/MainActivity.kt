@@ -7,11 +7,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -61,17 +58,18 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     val project = vm.project
     val clip = project.clips.getOrNull(vm.selected)
     var position by remember { mutableLongStateOf(0L) }
+    var playing by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.import(it) }
     val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { if (it != null) vm.export(it) }
     LaunchedEffect(clip?.uri, clip?.start, clip?.end, vm.selected) {
-        player.stop(); player.clearMediaItems(); position = 0
+        player.stop(); player.clearMediaItems(); position = 0; playing = false
         if (clip != null) {
             val media = MediaItem.Builder().setUri(clip.uri).setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(clip.start).setEndPositionMs(clip.end).build()).build()
             player.setMediaItem(media); player.prepare()
         }
     }
-    LaunchedEffect(player) { while (true) { position = player.currentPosition.coerceAtLeast(0); delay(150) } }
+    LaunchedEffect(player) { while (true) { position = player.currentPosition.coerceAtLeast(0); playing = player.isPlaying; delay(150) } }
     if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("Start a new project?") }, text = { Text("The current timeline will be cleared. Original files are never deleted.") }, confirmButton = { TextButton(onClick = { vm.clear(); confirmClear = false }) { Text("Clear timeline") } }, dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } })
     Scaffold(containerColor = background, topBar = {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -82,10 +80,17 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(Modifier.fillMaxWidth().height(225.dp).background(Color.Black, RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
-                if (clip != null) AndroidView(factory = { PlayerView(it).apply { this.player = player; useController = true } }, modifier = Modifier.fillMaxSize())
+                if (clip != null) AndroidView(factory = { PlayerView(it).apply { this.player = player; useController = false } }, modifier = Modifier.fillMaxSize())
                 else Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Default.Movie, null, Modifier.size(44.dp), tint = Color(0xFF5D5A70)); Spacer(Modifier.height(10.dp)); Text("Your canvas awaits", color = Color.LightGray, fontWeight = FontWeight.SemiBold); Text("Import a video to start editing", fontSize = 12.sp, color = Color.Gray) }
             }
-            if (clip != null) Text("Preview: selected source clip · visual adjustments appear in export", fontSize = 11.sp, color = Color(0xFFA5A4B5))
+            if (clip != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = { player.seekTo((player.currentPosition - 1000).coerceAtLeast(0)) }) { Text("−1 sec") }
+                    Button(onClick = { if (player.isPlaying) player.pause() else { if (player.currentPosition >= clip.end - clip.start) player.seekTo(0); player.play() } }) { Text(if (playing) "Pause" else "Play") }
+                    OutlinedButton(onClick = { player.seekTo((player.currentPosition + 1000).coerceAtMost(clip.end - clip.start)) }) { Text("+1 sec") }
+                }
+                Text("Preview: ${formatTime(position)} · selected clip only. Visual adjustments appear in export.", fontSize = 11.sp, color = Color(0xFFA5A4B5))
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) { Text("Timeline", fontWeight = FontWeight.Bold, fontSize = 20.sp); Text("${project.clips.size} clips  ·  ${formatTime(project.clips.sumOf { it.end - it.start })} total", color = Color.Gray, fontSize = 12.sp) }
                 OutlinedButton(onClick = { importLauncher.launch(arrayOf("video/*")) }, enabled = !vm.exporting, shape = RoundedCornerShape(12.dp)) { Icon(Icons.Default.Add, null, Modifier.size(18.dp)); Text(" Add video") }
@@ -93,18 +98,20 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             if (project.clips.isEmpty()) {
                 Surface(color = panel, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) { Text("Choose videos from your device. Your originals stay untouched.", modifier = Modifier.padding(20.dp), color = Color.LightGray, fontSize = 14.sp) }
             } else {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 4.dp)) {
-                    itemsIndexed(project.clips) { index, item ->
-                        Surface(modifier = Modifier.width(155.dp).clickable(enabled = !vm.exporting) { vm.select(index) }, shape = RoundedCornerShape(14.dp), color = if (index == vm.selected) Color(0xFF51447F) else panel) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    project.clips.forEachIndexed { index, item ->
+                        Surface(modifier = Modifier.fillMaxWidth().clickable(enabled = !vm.exporting) { vm.select(index) }, shape = RoundedCornerShape(14.dp), color = if (index == vm.selected) Color(0xFF51447F) else panel) {
                             Column(Modifier.padding(14.dp)) { Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Movie, null, Modifier.size(18.dp), tint = accent); Spacer(Modifier.width(6.dp)); Text("CLIP ${index + 1}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accent) }; Spacer(Modifier.height(12.dp)); Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp); Text(formatTime(item.end - item.start), fontSize = 12.sp, color = Color.LightGray) }
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     Tool("Split", Icons.Default.ContentCut, !vm.exporting) { vm.split(player.currentPosition) }
                     Tool("Copy", Icons.Default.ContentCopy, !vm.exporting) { vm.duplicate() }
                     Tool("Delete", Icons.Default.DeleteOutline, !vm.exporting) { vm.delete() }
                     Tool("Left", Icons.Default.ArrowBack, !vm.exporting && vm.selected > 0) { vm.move(-1) }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     Tool("Right", Icons.Default.ArrowForward, !vm.exporting && vm.selected < project.clips.lastIndex) { vm.move(1) }
                     Tool("Undo", Icons.Default.Undo, !vm.exporting && vm.canUndo) { vm.undo() }
                     Tool("Redo", Icons.Default.Redo, !vm.exporting && vm.canRedo) { vm.redo() }
@@ -116,7 +123,21 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                         Text("Applied to every clip during export", color = Color.LightGray, fontSize = 12.sp)
                         OutlinedButton(onClick = { vm.rotate() }, enabled = !vm.exporting) { Icon(Icons.Default.RotateRight, null, Modifier.size(18.dp)); Text("  Rotate ${project.rotation}°") }
                         Text("Brightness  ${"%.1f".format(project.brightness)}", fontSize = 13.sp)
-                        Slider(value = project.brightness, onValueChange = { vm.brightness(it) }, valueRange = -1f..1f, enabled = !vm.exporting)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = { vm.brightness(project.brightness - 0.1f) }, enabled = !vm.exporting && project.brightness > -1f) { Text("−") }
+                            OutlinedButton(onClick = { vm.brightness(0f) }, enabled = !vm.exporting && project.brightness != 0f) { Text("Reset") }
+                            OutlinedButton(onClick = { vm.brightness(project.brightness + 0.1f) }, enabled = !vm.exporting && project.brightness < 1f) { Text("+") }
+                        }
+                        OutlinedButton(onClick = { vm.flipHorizontal() }, enabled = !vm.exporting) { Text(if (project.flipHorizontal) "Horizontal flip: on" else "Horizontal flip: off") }
+                        OutlinedButton(onClick = { vm.flipVertical() }, enabled = !vm.exporting) { Text(if (project.flipVertical) "Vertical flip: on" else "Vertical flip: off") }
+                        Text("Export canvas · fit with black bars", fontSize = 13.sp)
+                        listOf(listOf("original", "16:9"), listOf("9:16", "1:1")).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { ratio ->
+                                    FilterChip(selected = project.aspect == ratio, onClick = { vm.aspect(ratio) }, enabled = !vm.exporting, label = { Text(if (ratio == "original") "Original" else ratio) })
+                                }
+                            }
+                        }
                         OutlinedTextField(value = project.caption, onValueChange = { vm.caption(it) }, label = { Text("Text overlay (entire video)") }, modifier = Modifier.fillMaxWidth(), enabled = !vm.exporting, maxLines = 3)
                     }
                 }
