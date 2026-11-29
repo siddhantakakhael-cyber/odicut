@@ -14,7 +14,16 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew --no-daemon assembleDebug
+      - name: Build APK
+        shell: bash
+        run: |
+          set +e
+          ./gradlew --no-daemon assembleDebug 2>&1 | tee build-log.txt
+          result=${PIPESTATUS[0]}
+          if [ "$result" -ne 0 ]; then
+            python3 -c 'import pathlib; lines=pathlib.Path("build-log.txt").read_text(errors="replace").splitlines(); [print("::error::"+l.replace("%","%25").replace("\r","%0D")) for l in lines[-70:] if l.strip()]'
+          fi
+          exit "$result"
       - uses: actions/upload-artifact@v4
         with:
           name: OdiCut-debug-apk
