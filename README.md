@@ -6,6 +6,7 @@ OdiCut is an **early-stage Android video editor**, not yet the CapCut-level prod
 
 - Import device videos with Android's Storage Access Framework (persistent read access), keeping the originals untouched.
 - A saved, single-track ordered clip timeline with selection, duplicate, delete, reorder, undo/redo (undo history is session-only), source-time numeric trim, and split at the selected clip's preview playhead.
+- Per-clip constant speed presets (0.5×, 1×, 1.5× and 2×); the video and audio are sped together and audio pitch changes with speed. Times in the preview and trim controls are source times; the displayed clip duration is an estimate of export duration.
 - Media3 playback of the selected trimmed clip with seek and playback controls. The main editor uses a fixed screen; clips are selected with previous/next buttons and editing controls open dialogs rather than scrolling the page. The preview is not a full timeline composition and does not show look/text adjustments.
 - Export the ordered sequence to an MP4 using Media3 Transformer, with global rotation, horizontal/vertical flip, brightness, static text overlay, and optional 16:9, 9:16 or square export canvas (fit with black bars). Android asks where to save the output. Render happens while the app remains open; it is not a background job.
 
@@ -13,7 +14,7 @@ Exports depend on the input codecs, available device decoders/encoders, memory, 
 
 ## Build / APK
 
-Open in Android Studio (JDK 17, Android SDK 35), or run `./gradlew assembleDebug`. The debug APK is `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions also builds it and uploads `OdiCut-debug-apk` as an artifact. A debug APK is for testing; a production release needs your own signing key and release verification. Minimum Android version is 8.0 (API 26).
+Open in Android Studio (JDK 17, Android SDK 35), or run `./gradlew testDebugUnitTest assembleDebug`. The debug APK is `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions also builds it and uploads `OdiCut-debug-apk` as an artifact. A debug APK is for testing; a production release needs your own signing key and release verification. Minimum Android version is 8.0 (API 26).
 
 ## Processing choice
 
@@ -21,4 +22,4 @@ This prototype uses AndroidX Media3 1.5.1 Transformer and device MediaCodec (Apa
 
 ## Not implemented
 
-Multi-track compositing, live timeline composition/effect preview, transitions, keyframes, speed/reverse/stabilization, advanced audio, subtitles, AI, templates, project library, WorkManager exports, Room/DataStore, MCP server and Python client are **not implemented**. No network server, AI service, or arbitrary command execution is exposed. These require substantial additional engineering, security review, licensing evaluation and real-device testing before a production claim is appropriate.
+Multi-track compositing, live timeline composition/effect preview, transitions, keyframes, speed ramps/reverse/stabilization, advanced audio, subtitles, AI, templates, project library, WorkManager exports, Room/DataStore, MCP server and Python client are **not implemented**. No network server, AI service, or arbitrary command execution is exposed. These require substantial additional engineering, security review, licensing evaluation and real-device testing before a production claim is appropriate.

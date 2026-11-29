@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -45,7 +46,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class EditorDialog { NONE, NEW, TRIM, LOOK, CANVAS, TEXT }
+private enum class EditorDialog { NONE, NEW, TRIM, SPEED, LOOK, CANVAS, TEXT }
 
 @UnstableApi
 @Composable
@@ -67,11 +68,13 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             player.setMediaItem(media); player.prepare()
         }
     }
+    LaunchedEffect(clip?.speed) { val speed = clip?.speed ?: 1f; player.playbackParameters = PlaybackParameters(speed, speed) }
     LaunchedEffect(player) { while (true) { position = player.currentPosition.coerceAtLeast(0); playing = player.isPlaying; delay(150) } }
 
     when (dialog) {
         EditorDialog.NEW -> AlertDialog(onDismissRequest = { dialog = EditorDialog.NONE }, title = { Text("Start a new project?") }, text = { Text("The timeline will be cleared. Original files are never deleted.") }, confirmButton = { TextButton(onClick = { vm.clear(); dialog = EditorDialog.NONE }) { Text("Clear timeline") } }, dismissButton = { TextButton(onClick = { dialog = EditorDialog.NONE }) { Text("Cancel") } })
         EditorDialog.TRIM -> if (clip != null) TrimDialog(clip, { dialog = EditorDialog.NONE }) { a, b -> vm.trim(a, b) }
+        EditorDialog.SPEED -> if (clip != null) SpeedDialog(clip.speed, { dialog = EditorDialog.NONE }, vm::speed)
         EditorDialog.LOOK -> LookDialog(project, { dialog = EditorDialog.NONE }, vm::rotate, vm::flipHorizontal, vm::flipVertical, vm::brightness)
         EditorDialog.CANVAS -> CanvasDialog(project.aspect, { dialog = EditorDialog.NONE }, vm::aspect)
         EditorDialog.TEXT -> CaptionDialog(project.caption, { dialog = EditorDialog.NONE }, vm::caption)
@@ -100,7 +103,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                 TextButton(onClick = { player.seekTo((player.currentPosition - 1000).coerceAtLeast(0)) }, enabled = clip != null) { Text("−1 sec") }
                 TextButton(onClick = { if (player.isPlaying) player.pause() else { if (clip != null && player.currentPosition >= clip.end - clip.start) player.seekTo(0); player.play() } }, enabled = clip != null) { Text(if (playing) "Pause" else "Play") }
                 TextButton(onClick = { if (clip != null) player.seekTo((player.currentPosition + 1000).coerceAtMost(clip.end - clip.start)) }, enabled = clip != null) { Text("+1 sec") }
-                Text(formatTime(position), color = Color.LightGray, fontSize = 12.sp)
+                Text("Source ${formatTime(position)}", color = Color.LightGray, fontSize = 11.sp)
             }
             Surface(color = panel, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -108,7 +111,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     Column(Modifier.weight(1f)) {
                         Text(if (clip == null) "No clips" else "CLIP ${vm.selected + 1} / ${project.clips.size}", color = accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         Text(clip?.name ?: "Add a video to start", maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
-                        if (clip != null) Text("${formatTime(clip.end - clip.start)} · selected clip preview", color = Color.LightGray, fontSize = 10.sp)
+                        if (clip != null) Text("${formatTime(clip.playbackDurationMs)} approx · ${clip.speed}x · source preview", color = Color.LightGray, fontSize = 10.sp)
                     }
                     IconButton(onClick = { vm.select(vm.selected + 1) }, enabled = !vm.exporting && clip != null && vm.selected < project.clips.lastIndex) { Icon(Icons.Default.ChevronRight, "Next clip") }
                 }
@@ -127,6 +130,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                 Tool("Redo", Icons.Default.Redo, !vm.exporting && vm.canRedo) { vm.redo() }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                Tool("Speed", Icons.Default.Speed, canEdit) { dialog = EditorDialog.SPEED }
                 Tool("Look", Icons.Default.Tune, canEdit) { dialog = EditorDialog.LOOK }
                 Tool("Canvas", Icons.Default.AspectRatio, canEdit) { dialog = EditorDialog.CANVAS }
                 Tool("Text", Icons.Default.Title, canEdit) { dialog = EditorDialog.TEXT }
@@ -152,6 +156,17 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             OutlinedTextField(end, { end = it }, label = { Text("End") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
         }
     }, confirmButton = { TextButton(onClick = { if (a != null && b != null) { apply((a * 1000).toLong(), (b * 1000).toLong()); dismiss() } }, enabled = a != null && b != null && a.isFinite() && b.isFinite()) { Text("Apply") } }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+}
+
+@Composable private fun SpeedDialog(current: Float, dismiss: () -> Unit, select: (Float) -> Unit) {
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Clip speed") }, text = {
+        Column {
+            Text("Changes selected clip video and audio speed. Audio pitch also changes. Preview and seek show source time.", fontSize = 12.sp)
+            ClipSpeeds.presets.forEach { speed ->
+                TextButton(onClick = { select(speed); dismiss() }) { Text("${if (current == speed) "✓  " else "    "}${speed}x") }
+            }
+        }
+    }, confirmButton = { TextButton(onClick = dismiss) { Text("Close") } })
 }
 
 @Composable private fun LookDialog(project: Project, dismiss: () -> Unit, rotate: () -> Unit, flipH: () -> Unit, flipV: () -> Unit, brightness: (Float) -> Unit) {

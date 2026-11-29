@@ -18,7 +18,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          ./gradlew --no-daemon assembleDebug 2>&1 | tee build-log.txt
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee build-log.txt
           result=${PIPESTATUS[0]}
           if [ "$result" -ne 0 ]; then
             python3 -c 'import pathlib; text=pathlib.Path("build-log.txt").read_text(errors="replace")[-30000:]; print("::error::"+text.replace("%","%25").replace("\r","%0D").replace("\n","%0A"))'
