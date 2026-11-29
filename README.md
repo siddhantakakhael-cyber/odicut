@@ -1,1 +1,24 @@
-# odicut
+# OdiCut
+
+OdiCut is an **early-stage Android video editor**, not yet the CapCut-level product described in the attached specification. It provides a working foundation rather than pretending that unimplemented features exist.
+
+## Current features
+
+- Import device videos with Android's Storage Access Framework (persistent read access), keeping the originals untouched.
+- A saved, single-track ordered clip timeline with selection, duplicate, delete, reorder, undo/redo (undo history is session-only), source-time numeric trim, and split at the selected clip's preview playhead.
+- Media3 playback of the selected trimmed clip. The preview is not a full timeline composition and does not show look/text adjustments.
+- Export the ordered sequence to an MP4 using Media3 Transformer, with global rotation, brightness, and static text overlay. Android asks where to save the output. Render happens while the app remains open; it is not a background job.
+
+Exports depend on the input codecs, available device decoders/encoders, memory, and Android Media3 composition limitations. Some combinations of files (for example different audio/video track layouts) may fail. Error messages are shown; failed exports may leave an empty or partially written destination. There is no promise of lossless rendering. Do not select an original file as your export destination. Test exports on the intended device and keep backups of important material.
+
+## Build / APK
+
+Open in Android Studio (JDK 17, Android SDK 34), or run `./gradlew assembleDebug`. The debug APK is `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions also builds it and uploads `OdiCut-debug-apk` as an artifact. A debug APK is for testing; a production release needs your own signing key and release verification. Minimum Android version is 8.0 (API 26).
+
+## Processing choice
+
+This prototype uses AndroidX Media3 1.5.1 Transformer and device MediaCodec (Apache 2.0), a maintained alternative for the implemented local edits. It does not bundle FFmpegKit (retired) or FFmpeg native binaries; there are no packaged ABI-specific libraries from FFmpeg. Actual hardware codec availability varies by device and codec licenses may apply. Update Media3 with compatibility and device regression testing. Media3 alone does not provide the full rendering/AI feature set requested.
+
+## Not implemented
+
+Multi-track compositing, live timeline composition/effect preview, transitions, keyframes, speed/reverse/stabilization, advanced audio, subtitles, AI, templates, project library, WorkManager exports, Room/DataStore, MCP server and Python client are **not implemented**. No network server, AI service, or arbitrary command execution is exposed. These require substantial additional engineering, security review, licensing evaluation and real-device testing before a production claim is appropriate.
