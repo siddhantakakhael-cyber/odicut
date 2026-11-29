@@ -32,3 +32,7 @@ data class MusicTrack(val uri: String, val name: String, val duration: Long, val
 
 fun musicDurationForExport(track: MusicTrack, clips: List<Clip>): Long =
     minOf(track.duration, clips.sumOf { it.playbackDurationMs })
+
+/** Only changes to source identity or trim require rebuilding the preview playlist. */
+data class PreviewSource(val uri: String, val start: Long, val end: Long)
+fun previewSources(clips: List<Clip>): List<PreviewSource> = clips.map { PreviewSource(it.uri, it.start, it.end) }

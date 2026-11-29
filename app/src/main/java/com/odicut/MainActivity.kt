@@ -1,10 +1,15 @@
 package com.odicut
 
 import android.os.Bundle
+import android.net.Uri
+import android.media.MediaMetadataRetriever
+import android.graphics.Bitmap
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -24,11 +30,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val background = Color(0xFF101017)
 private val panel = Color(0xFF1C1D27)
@@ -53,7 +63,21 @@ private enum class EditorDialog { NONE, NEW, PROJECTS, SAVE_PROJECT, DELETE_PROJ
 fun EditorScreen(vm: EditorViewModel = viewModel()) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val player = remember { ExoPlayer.Builder(context).build() }
-    DisposableEffect(player) { onDispose { player.release() } }
+    DisposableEffect(player, vm) {
+        val listener = object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (mediaItem == null || reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) return
+                val index = player.currentMediaItemIndex
+                val current = vm.project.clips.getOrNull(index) ?: return
+                vm.select(index)
+                player.volume = current.effectiveVolume
+                player.playbackParameters = PlaybackParameters(current.speed, current.speed)
+            }
+            override fun onPlayerError(error: PlaybackException) { vm.notify("Preview failed: ${error.message}. Check access and the video format.") }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener); player.release() }
+    }
     val project = vm.project
     val clip = project.clips.getOrNull(vm.selected)
     var position by remember { mutableLongStateOf(0L) }
@@ -64,13 +88,25 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     val musicLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) vm.importMusic(it) }
     val subtitleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) { dialog = EditorDialog.NONE; vm.importSubtitles(it) } }
     val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { if (it != null) vm.export(it) }
-    LaunchedEffect(clip?.uri, clip?.start, clip?.end, vm.selected) {
-        player.stop(); player.clearMediaItems(); position = 0; playing = false
-        if (clip != null) {
-            val media = MediaItem.Builder().setUri(clip.uri).setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(clip.start).setEndPositionMs(clip.end).build()).build()
-            player.setMediaItem(media); player.prepare()
+    val sources = previewSources(project.clips)
+    LaunchedEffect(sources) {
+        player.pause()
+        position = 0
+        if (sources.isEmpty()) {
+            player.clearMediaItems()
+        } else {
+            val media = sources.mapIndexed { index, source ->
+                MediaItem.Builder().setMediaId(index.toString()).setUri(source.uri)
+                    .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(source.start).setEndPositionMs(source.end).build()).build()
+            }
+            player.setMediaItems(media, vm.selected.coerceIn(0, media.lastIndex), 0)
+            player.prepare()
         }
     }
+    LaunchedEffect(vm.selected, sources) {
+        if (vm.selected in sources.indices && player.currentMediaItemIndex != vm.selected) player.seekTo(vm.selected, 0)
+    }
+    LaunchedEffect(vm.exporting) { if (vm.exporting) player.pause() }
     LaunchedEffect(clip?.volume, clip?.muted) { player.volume = clip?.effectiveVolume ?: 1f }
     LaunchedEffect(clip?.speed) { val speed = clip?.speed ?: 1f; player.playbackParameters = PlaybackParameters(speed, speed) }
     LaunchedEffect(player) { while (true) { position = player.currentPosition.coerceAtLeast(0); playing = player.isPlaying; delay(150) } }
@@ -128,13 +164,15 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             }
             Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
                 TextButton(onClick = { player.seekTo((player.currentPosition - 1000).coerceAtLeast(0)) }, enabled = clip != null) { Text("−1 sec") }
-                TextButton(onClick = { if (player.isPlaying) player.pause() else { if (clip != null && player.currentPosition >= clip.end - clip.start) player.seekTo(0); player.play() } }, enabled = clip != null) { Text(if (playing) "Pause" else "Play") }
+                TextButton(onClick = { if (player.isPlaying) player.pause() else { if (player.playbackState == Player.STATE_ENDED) { vm.select(0); player.seekTo(0, 0) }; player.play() } }, enabled = clip != null) { Text(if (playing) "Pause" else "Play") }
                 TextButton(onClick = { if (clip != null) player.seekTo((player.currentPosition + 1000).coerceAtMost(clip.end - clip.start)) }, enabled = clip != null) { Text("+1 sec") }
                 Text("Source ${formatTime(position)}", color = Color.LightGray, fontSize = 11.sp)
             }
             Surface(color = panel, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { vm.select(vm.selected - 1) }, enabled = !vm.exporting && clip != null && vm.selected > 0) { Icon(Icons.Default.ChevronLeft, "Previous clip") }
+                    if (clip != null) ClipThumbnail(clip, Modifier.size(width = 64.dp, height = 46.dp))
+                    Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(if (clip == null) "No clips" else "CLIP ${vm.selected + 1} / ${project.clips.size}", color = accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         Text(clip?.name ?: "Add a video to start", maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
@@ -163,6 +201,29 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                 Tool("Text", Icons.Default.Title, canEdit) { dialog = EditorDialog.TEXT }
             }
         }
+    }
+}
+
+@Composable private fun ClipThumbnail(clip: Clip, modifier: Modifier = Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val bitmap by produceState<Bitmap?>(initialValue = null, clip.uri, clip.start, clip.end) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context, Uri.parse(clip.uri))
+                    val timeUs = (clip.start + (clip.end - clip.start) / 2) * 1000
+                    if (Build.VERSION.SDK_INT >= 27) retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 128, 72)
+                    else retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { frame ->
+                        Bitmap.createScaledBitmap(frame, 128, 72, true).also { if (it !== frame) frame.recycle() }
+                    }
+                } finally { retriever.release() }
+            } catch (_: Exception) { null }
+        }
+    }
+    Box(modifier.background(Color.Black, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+        if (bitmap != null) Image(bitmap = bitmap!!.asImageBitmap(), contentDescription = "Selected clip thumbnail", modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        else Icon(Icons.Default.Movie, contentDescription = "Video thumbnail unavailable", tint = Color.Gray)
     }
 }
 
