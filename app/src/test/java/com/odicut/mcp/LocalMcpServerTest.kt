@@ -21,7 +21,14 @@ class LocalMcpServerTest {
             }
             val init = """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"""
             assertEquals(401, request("POST", init, "wrong").first)
-            assertEquals(403, request("POST", init, server.token, origin = "https://example.com").first)
+            java.net.Socket("127.0.0.1", 8765).use { socket ->
+                socket.soTimeout = 3000
+                val bytes = init.toByteArray()
+                val headers = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:8765\r\nAuthorization: Bearer ${server.token}\r\nOrigin: https://example.com\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\n\r\n"
+                socket.getOutputStream().write(headers.toByteArray()); socket.getOutputStream().write(bytes); socket.getOutputStream().flush()
+                val statusLine = socket.getInputStream().bufferedReader().readLine()
+                assertTrue(statusLine, statusLine.startsWith("HTTP/1.1 403"))
+            }
             val (status, session) = request("POST", init, server.token)
             assertEquals(200, status); assertNotNull(session)
             assertEquals(404, request("POST", "{}", server.token, "bad").first)
