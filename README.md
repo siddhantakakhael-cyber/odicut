@@ -13,7 +13,7 @@ Exports depend on the input codecs, available device decoders/encoders, memory, 
 
 ## Build / APK
 
-Open in Android Studio (JDK 17, Android SDK 34), or run `./gradlew assembleDebug`. The debug APK is `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions also builds it and uploads `OdiCut-debug-apk` as an artifact. A debug APK is for testing; a production release needs your own signing key and release verification. Minimum Android version is 8.0 (API 26).
+Open in Android Studio (JDK 17, Android SDK 35), or run `./gradlew assembleDebug`. The debug APK is `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions also builds it and uploads `OdiCut-debug-apk` as an artifact. A debug APK is for testing; a production release needs your own signing key and release verification. Minimum Android version is 8.0 (API 26).
 
 ## Processing choice
 

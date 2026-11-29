@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.odicut"
-    compileSdk = 34
+    compileSdk = 35
     defaultConfig {
         applicationId = "com.odicut"
         minSdk = 26
