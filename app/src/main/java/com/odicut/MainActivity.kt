@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class EditorDialog { NONE, NEW, TRIM, CLIP, LOOK, CANVAS, TEXT }
+private enum class EditorDialog { NONE, NEW, TRIM, CLIP, LOOK, CANVAS, MUSIC, MORE, TEXT }
 
 @UnstableApi
 @Composable
@@ -60,6 +60,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     var playing by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf(EditorDialog.NONE) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.import(it) }
+    val musicLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) vm.importMusic(it) }
     val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("video/mp4")) { if (it != null) vm.export(it) }
     LaunchedEffect(clip?.uri, clip?.start, clip?.end, vm.selected) {
         player.stop(); player.clearMediaItems(); position = 0; playing = false
@@ -78,6 +79,8 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
         EditorDialog.CLIP -> if (clip != null) ClipSettingsDialog(clip, { dialog = EditorDialog.NONE }, vm::clipSettings)
         EditorDialog.LOOK -> LookDialog(project, { dialog = EditorDialog.NONE }, vm::rotate, vm::flipHorizontal, vm::flipVertical, vm::brightness)
         EditorDialog.CANVAS -> CanvasDialog(project.aspect, { dialog = EditorDialog.NONE }, vm::aspect)
+        EditorDialog.MORE -> AlertDialog(onDismissRequest = { dialog = EditorDialog.NONE }, title = { Text("More tools") }, text = { Column { TextButton(onClick = { dialog = EditorDialog.CANVAS }) { Text("Export canvas") }; TextButton(onClick = { dialog = EditorDialog.MUSIC }) { Text("Background music") } } }, confirmButton = { TextButton(onClick = { dialog = EditorDialog.NONE }) { Text("Close") } })
+        EditorDialog.MUSIC -> MusicDialog(project.music, { dialog = EditorDialog.NONE }, { musicLauncher.launch(arrayOf("audio/*")) }, vm::musicVolume, vm::removeMusic)
         EditorDialog.TEXT -> CaptionDialog(project.caption, { dialog = EditorDialog.NONE }, vm::caption)
         EditorDialog.NONE -> Unit
     }
@@ -133,7 +136,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 Tool("Clip", Icons.Default.Speed, canEdit) { dialog = EditorDialog.CLIP }
                 Tool("Look", Icons.Default.Tune, canEdit) { dialog = EditorDialog.LOOK }
-                Tool("Canvas", Icons.Default.AspectRatio, canEdit) { dialog = EditorDialog.CANVAS }
+                Tool("More", Icons.Default.MoreHoriz, canEdit) { dialog = EditorDialog.MORE }
                 Tool("Text", Icons.Default.Title, canEdit) { dialog = EditorDialog.TEXT }
             }
         }
@@ -195,6 +198,22 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             Slider(value = value, onValueChange = { value = it }, valueRange = -1f..1f)
         }
     }, confirmButton = { TextButton(onClick = { brightness(value); dismiss() }) { Text("Done") } })
+}
+
+@Composable private fun MusicDialog(music: MusicTrack?, dismiss: () -> Unit, choose: () -> Unit, setVolume: (Float) -> Unit, remove: () -> Unit) {
+    var volume by remember(music) { mutableFloatStateOf(music?.volume ?: 0.5f) }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Background music") }, text = {
+        Column {
+            Text("Uses your audio from the start of the video, once. Mixed during export only; not heard in preview. Use audio you have rights to.", fontSize = 12.sp)
+            if (music != null) {
+                Text(music.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Volume: ${(volume * 100).toInt()}%", fontSize = 12.sp)
+                Slider(value = volume, onValueChange = { volume = it }, valueRange = 0f..1f)
+                TextButton(onClick = { remove(); dismiss() }) { Text("Remove music") }
+            } else Text("No music selected", color = Color.LightGray, fontSize = 12.sp)
+            TextButton(onClick = choose) { Text(if (music == null) "Choose audio file" else "Replace audio file") }
+        }
+    }, confirmButton = { TextButton(onClick = { if (music != null) setVolume(volume); dismiss() }) { Text("Done") } })
 }
 
 @Composable private fun CanvasDialog(aspect: String, dismiss: () -> Unit, select: (String) -> Unit) {

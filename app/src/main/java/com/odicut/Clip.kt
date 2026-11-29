@@ -26,3 +26,9 @@ object ClipVolume {
     fun isValid(volume: Float): Boolean = volume.isFinite() && volume in 0f..1f
     fun fromStored(volume: Double): Float = volume.toFloat().takeIf(::isValid) ?: 1f
 }
+
+// The music track starts at timeline zero and plays once, without looping.
+data class MusicTrack(val uri: String, val name: String, val duration: Long, val volume: Float = 0.5f)
+
+fun musicDurationForExport(track: MusicTrack, clips: List<Clip>): Long =
+    minOf(track.duration, clips.sumOf { it.playbackDurationMs })
